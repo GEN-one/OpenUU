@@ -633,6 +633,67 @@ public sealed unsafe class OpenUUBridge : IDisposable
         }
     }
 
+    /// <summary>
+    /// Client → host: ask the host to enable/disable its privacy screen ("防窥屏").
+    /// <paramref name="mode"/> mirrors proto <c>PrivacyScreenRequest.Mode</c>: 0 = OFF, 1 = ON, 2 = TOGGLE.
+    /// <paramref name="overlayImagePng"/> is optional custom artwork for the lock skin (≤ 8 MiB).
+    /// </summary>
+    public void SendPrivacyScreenRequest(
+        int mode,
+        bool allowLocalUnlock,
+        bool lockOnLocalUnlock,
+        string customTitle,
+        string customSubtitle,
+        byte[]? overlayImagePng
+    )
+    {
+        if (_disposed || _runtime == IntPtr.Zero) return;
+        var title = ToNullTerminatedUtf8(customTitle ?? "");
+        var subtitle = ToNullTerminatedUtf8(customSubtitle ?? "");
+        fixed (byte* pt = title)
+        fixed (byte* ps = subtitle)
+        fixed (byte* pi = overlayImagePng)
+        {
+            OpenUUNativeMethods.openuu_send_privacy_screen_req(
+                _runtime,
+                mode,
+                allowLocalUnlock,
+                lockOnLocalUnlock,
+                pt,
+                ps,
+                pi,
+                (nuint)(overlayImagePng?.Length ?? 0)
+            );
+        }
+    }
+
+    /// <summary>Host → client: mirror the current privacy screen status.</summary>
+    public void SendPrivacyScreenState(PrivacyScreenSnapshot snap)
+    {
+        if (_disposed || _runtime == IntPtr.Zero) return;
+        var hint = ToNullTerminatedUtf8(snap.StatusHint ?? "");
+        var hotkey = ToNullTerminatedUtf8(snap.UnlockHotkey ?? "");
+        var hash = ToNullTerminatedUtf8(snap.ImageHash ?? "");
+        fixed (byte* ph = hint)
+        fixed (byte* pk = hotkey)
+        fixed (byte* pg = hash)
+        {
+            OpenUUNativeMethods.openuu_send_privacy_screen_state(
+                _runtime,
+                snap.Supported,
+                snap.Active,
+                snap.AllowedByHost,
+                snap.CaptureTransparent,
+                snap.MonitorCount,
+                ph,
+                snap.LocalUnlockEnabled,
+                pk,
+                snap.CustomImageApplied,
+                pg
+            );
+        }
+    }
+
     public static void CancelIncomingBlob(string blobId)
     {
         if (string.IsNullOrWhiteSpace(blobId)) return;

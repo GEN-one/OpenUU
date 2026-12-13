@@ -234,6 +234,7 @@ Install `OpenUU-*-iOS-unsigned.ipa` with **AltStore**, **SideStore**, **Sideload
 - **Cross-OS shortcuts.** `Ctrl` and `⌘ Command` map automatically between macOS, Windows and Linux.
 - **10 languages, Stable and Beta channels.** All five native clients (macOS, Windows, Linux, Android and iOS) and the website speak Simplified Chinese, Traditional Chinese, English, Japanese, Korean, German, Spanish, French, Portuguese (Brazil) and Russian, switchable without a restart. The Web Client is in Simplified Chinese and English. Pick the **Stable** or **Beta** update channel in Settings.
 - **End-to-end security.** TLS 1.3 with Ed25519 channel-bound authentication, a zero-knowledge PIN proof (WebRTC DTLS in the browser), lockout after repeated wrong passwords, trusted-device lists, and optional virtual display isolation.
+- **Privacy Screen / anti-peeping mode (Windows host).** Like UU Remote's 「隐私屏」, the controller can mask the host's physical screens with a lock skin while the host keeps streaming the *real* desktop to you — a person standing in front of the machine only sees the mask. The mask is excluded from screen capture (`WDA_EXCLUDEFROMCAPTURE`), local keyboard and mouse input is blocked while remote input keeps working, and the host can grant or revoke the right to be masked at any time (the mask is also released automatically when the control link drops). You can attach your own cover image and headline, and the local user can unmask temporarily with `Ctrl+Alt+Shift+P`.
 
 ---
 

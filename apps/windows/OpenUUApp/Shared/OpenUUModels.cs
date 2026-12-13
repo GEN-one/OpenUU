@@ -256,6 +256,25 @@ public sealed record HostScreenPowerSnapshot(
     string StatusHint = ""
 );
 
+/// <summary>
+/// privacy_screen_state — host-side privacy screen ("防窥屏") status mirrored to the controller.
+/// <para><see cref="Active"/>: the host physical displays are masked.</para>
+/// <para><see cref="CaptureTransparent"/>: overlays are <c>WDA_EXCLUDEFROMCAPTURE</c>; false means the
+/// stream shows the lock skin instead of the real desktop (feature unusable, but nothing leaks).</para>
+/// </summary>
+public sealed record PrivacyScreenSnapshot(
+    bool Supported = false,
+    bool Active = false,
+    bool AllowedByHost = true,
+    bool CaptureTransparent = true,
+    uint MonitorCount = 0,
+    string StatusHint = "",
+    bool LocalUnlockEnabled = true,
+    string UnlockHotkey = "Ctrl+Alt+Shift+P",
+    bool CustomImageApplied = false,
+    string ImageHash = ""
+);
+
 public sealed class RemoteAppWindowBrief
 {
     [JsonPropertyName("window_id")]
@@ -511,6 +530,48 @@ public sealed class ControlEventMessage
 
     [JsonPropertyName("status_hint")]
     public string? StatusHint { get; set; }
+
+    // ---- Privacy screen ("防窥屏") — privacy_screen_req / privacy_screen_state ----
+
+    /// <summary>0 = OFF, 1 = ON, 2 = TOGGLE (matches proto PrivacyScreenRequest.Mode).</summary>
+    [JsonPropertyName("mode")]
+    public int? PrivacyMode { get; set; }
+
+    [JsonPropertyName("allow_local_unlock")]
+    public bool? AllowLocalUnlock { get; set; }
+
+    [JsonPropertyName("lock_on_local_unlock")]
+    public bool? LockOnLocalUnlock { get; set; }
+
+    [JsonPropertyName("custom_title")]
+    public string? CustomTitle { get; set; }
+
+    [JsonPropertyName("custom_subtitle")]
+    public string? CustomSubtitle { get; set; }
+
+    [JsonPropertyName("overlay_image_b64")]
+    public string? OverlayImageB64 { get; set; }
+
+    [JsonPropertyName("active")]
+    public bool? PrivacyActive { get; set; }
+
+    [JsonPropertyName("capture_transparent")]
+    public bool? CaptureTransparent { get; set; }
+
+    [JsonPropertyName("monitor_count")]
+    public uint? MonitorCount { get; set; }
+
+    [JsonPropertyName("local_unlock_enabled")]
+    public bool? LocalUnlockEnabled { get; set; }
+
+    [JsonPropertyName("unlock_hotkey")]
+    public string? UnlockHotkey { get; set; }
+
+    [JsonPropertyName("custom_image_applied")]
+    public bool? CustomImageApplied { get; set; }
+
+    [JsonPropertyName("image_hash")]
+    public string? ImageHash { get; set; }
 
     [JsonPropertyName("include_installed")]
     public bool? IncludeInstalled { get; set; }

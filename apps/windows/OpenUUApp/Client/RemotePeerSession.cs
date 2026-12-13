@@ -165,6 +165,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
     private bool _remoteIsMacOs = true;
     private string _remoteHostOs = "";
     private HostScreenPowerSnapshot _hostScreenPower = new();
+    private PrivacyScreenSnapshot _privacyScreen = new();
     private bool _mapCtrlToMacCommandPref = true;
     public bool MapCtrlToMacCommandPref
     {
@@ -434,6 +435,29 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
                             _hostScreenPower = snap;
                             foreach (var win in _proxyWindows.Values)
                                 win.SetHostScreenPower(_hostScreenPower);
+                            OnStateMutated?.Invoke();
+                        }
+                        break;
+                    }
+                    case "privacy_screen_state":
+                    {
+                        var snap = new PrivacyScreenSnapshot(
+                            Supported: evt.Supported ?? false,
+                            Active: evt.PrivacyActive ?? false,
+                            AllowedByHost: evt.AllowedByHost ?? true,
+                            CaptureTransparent: evt.CaptureTransparent ?? true,
+                            MonitorCount: evt.MonitorCount ?? 0,
+                            StatusHint: evt.StatusHint ?? "",
+                            LocalUnlockEnabled: evt.LocalUnlockEnabled ?? true,
+                            UnlockHotkey: evt.UnlockHotkey ?? "Ctrl+Alt+Shift+P",
+                            CustomImageApplied: evt.CustomImageApplied ?? false,
+                            ImageHash: evt.ImageHash ?? ""
+                        );
+                        if (_privacyScreen != snap)
+                        {
+                            _privacyScreen = snap;
+                            foreach (var win in _proxyWindows.Values)
+                                win.SetPrivacyScreenState(_privacyScreen);
                             OnStateMutated?.Invoke();
                         }
                         break;
@@ -856,9 +880,12 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
         pw.SetQualityMode(QualityMode);
         pw.SetRemoteHostOs(_remoteHostOs);
         pw.SetHostScreenPower(_hostScreenPower);
+        pw.SetPrivacyScreenState(_privacyScreen);
         pw.OnToggleAudioMute = () => IsAudioMuted = !IsAudioMuted;
         pw.OnSelectQualityMode = mode => ApplyStreamQuality(mode, PreferHevc);
         pw.OnRequestHostScreenOff = targetOff => Bridge.SendHostScreenPowerRequest(targetOff);
+        pw.OnRequestPrivacyScreen = (mode, allowLocalUnlock, lockOnLocalUnlock, image, customTitle, customSubtitle) =>
+            Bridge.SendPrivacyScreenRequest(mode, allowLocalUnlock, lockOnLocalUnlock, customTitle, customSubtitle, image);
         if (_windowToBundleId.TryGetValue(windowId, out var badgeBid) &&
             _latestBadges.TryGetValue(badgeBid, out var badgeText) &&
             !string.IsNullOrEmpty(badgeText))

@@ -56,6 +56,10 @@ message ControlEnvelope {
     // 10. LAN-Only Host Physical Screen Power Control (Android Enhanced Multi-Window #34)
     HostScreenPowerRequest host_screen_power_req = 67;
     HostScreenPowerState host_screen_power_state = 68;
+
+    // 11. Privacy Screen / Anti-Peeping: host physical display masking while capture still sees the real desktop
+    PrivacyScreenRequest privacy_screen_req = 69;
+    PrivacyScreenState privacy_screen_state = 70;
   }
 }
 
@@ -349,4 +353,38 @@ message HostScreenPowerState {
   bool physical_lan = 3;       // true when Host verified direct physical LAN connection
   bool screen_off_active = 4;  // current physical display panel off state
   string status_hint = 5;      // "ok", "disabled_on_host", "lan_only", "unsupported", "failed"
+}
+
+// Privacy Screen / Anti-Peeping (Windows / macOS host, and any host that can mask its physical panels).
+//
+// Semantics: while active, every host monitor is covered by a client-controlled overlay window
+// painted with a lock/branding image. The overlay is marked WDA_EXCLUDEFROMCAPTURE, so the
+// screen-capture pipeline of the Host still sees the untouched desktop while a person standing
+// next to the Host machine only sees the overlay. UU Remote calls the same feature 隐私屏 / 防窥模式.
+message PrivacyScreenRequest {
+  enum Mode {
+    OFF = 0;      // deactivate and restore the real desktop
+    ON = 1;       // activate (idempotent)
+    TOGGLE = 2;   // flip current state
+  }
+  Mode mode = 1;
+  bool allow_local_unlock = 2;   // allow the Host's local user to dismiss with the unlock hotkey
+  bool lock_on_local_unlock = 3; // lock the Host session immediately after a local unlock (anti-peek)
+  string custom_title = 4;       // optional headline painted on the overlay
+  string custom_subtitle = 5;    // optional body text painted on the overlay
+  bytes overlay_image_png = 6;   // optional full-bleed background image (<= 8 MiB, PNG/JPEG bytes)
+}
+
+message PrivacyScreenState {
+  bool supported = 1;              // Host can mask its physical display (overlay-capable)
+  bool active = 2;                 // overlay currently covering all Host monitors
+  bool allowed_by_host = 3;        // Host user enabled "Allow privacy screen while controlled"
+  bool capture_transparent = 4;    // overlay verified excluded from capture (WDA_EXCLUDEFROMCAPTURE applied)
+  uint32 monitor_count = 5;        // number of masked monitors
+  string status_hint = 6;          // "ok", "disabled_on_host", "host_policy_off", "unsupported", "no_monitor",
+                                  // "capture_leak", "image_rejected", "local_unlock", "client_disconnected", "failed"
+  bool local_unlock_enabled = 7;   // Host allows the local unlock hotkey
+  string unlock_hotkey = 8;        // e.g. "Ctrl+Alt+Shift+P"
+  bool custom_image_applied = 9;   // the client-supplied overlay image is in use
+  string image_hash = 10;          // SHA-256 (hex, first 16 chars) of the applied overlay image
 }

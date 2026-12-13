@@ -40,6 +40,7 @@ public sealed class ServiceHostWorker : IDisposable
     private readonly SleepPreventer _sleepPreventer = new();
     private readonly ClipboardSyncManager _clipboardSync = new();
     private readonly NotificationBadgeMonitor _notificationMonitor = new();
+    private readonly PrivacyScreenManager _privacyScreen;
 
     private readonly SemaphoreSlim _appListPushGate = new(1, 1);
     private readonly Dictionary<uint, List<string>> _pendingDroppedFiles = new();
@@ -136,6 +137,10 @@ public sealed class ServiceHostWorker : IDisposable
 
         _hostBridge = new OpenUUBridge(configDir: _configDir);
         _cachedIdentity = _hostBridge.GetIdentitySnapshot();
+
+        _privacyScreen = new PrivacyScreenManager { AllowedByHost = _cfg.PrivacyScreenAllowed };
+        _privacyScreen.OnLog = msg => OpenUULogger.Shared.Info("PRIVACY", msg);
+        _privacyScreen.StateChanged += snap => _dispatcher.BeginInvoke(() => PushPrivacyScreenState(snap));
 
         if (_cfg.WanConfig != null)
         {
@@ -300,6 +305,7 @@ public sealed class ServiceHostWorker : IDisposable
                     PushHostAppListToClient();
                     _notificationMonitor.Start();
                     _captureManager.RequestAllKeyframes();
+                    PushPrivacyScreenState(_privacyScreen.Snapshot);
                 }
                 else if (msg.Contains("disconnected", StringComparison.OrdinalIgnoreCase))
                 {
@@ -311,6 +317,8 @@ public sealed class ServiceHostWorker : IDisposable
                     _captureManager.ClientQuality = new();
                     _notificationMonitor.Stop();
                     _clipboardSync.Stop();
+                    // Never leave the host physically masked once nobody is controlling it.
+                    _privacyScreen.Disable("client_disconnected");
                     StopAllStreams();
                 }
             });
@@ -454,6 +462,11 @@ public sealed class ServiceHostWorker : IDisposable
                     }
                     break;
                 }
+                case "privacy_screen_req":
+                {
+                    _dispatcher.BeginInvoke(() => ApplyPrivacyScreenRequest(evt));
+                    break;
+                }
                 default:
                     _inputInjector.HandleControlEvent(evt);
                     break;
@@ -515,6 +528,7 @@ public sealed class ServiceHostWorker : IDisposable
         _hostLinkBadge = "";
         _captureManager.NetworkTier = StreamNetworkTier.Lan;
         _hostBridge.StopHost();
+        _privacyScreen.Disable("host_stopped");
         _sleepPreventer.SetEnabled(false);
         _isHostRunning = false;
         _rawCoordStatus = "";
@@ -530,6 +544,54 @@ public sealed class ServiceHostWorker : IDisposable
         if (_mobileViewport.CurrentSpec?.Enabled == true)
             _mobileViewport.ScheduleDisconnectGraceRestore();
         _lastStatusLog = L10n.T("state.host_streams_stopped");
+    }
+
+    // ========================================================================
+    // Privacy screen ("防窥屏") — UU-Remote style anti-peeping overlay
+    // ========================================================================
+
+    /// <summary>Custom overlay artwork cap (matches the Rust FFI guard in <c>openuu_send_privacy_screen_req</c>).</summary>
+    private const int MaxPrivacyImageBytes = 8 * 1024 * 1024;
+
+    /// <summary>Applies a client privacy-screen request on the worker's UI dispatcher.</summary>
+    private void ApplyPrivacyScreenRequest(ControlEventMessage evt)
+    {
+        var options = new PrivacyScreenOptions(
+            AllowLocalUnlock: evt.AllowLocalUnlock ?? true,
+            LockOnLocalUnlock: evt.LockOnLocalUnlock ?? true,
+            Title: evt.CustomTitle ?? "",
+            Subtitle: evt.CustomSubtitle ?? "",
+            ImageBytes: DecodePrivacyImage(evt.OverlayImageB64)
+        );
+
+        _privacyScreen.AllowedByHost = _cfg.PrivacyScreenAllowed;
+        var snap = _privacyScreen.Apply(evt.PrivacyMode ?? 0, options);
+
+        _lastStatusLog = snap.Active
+            ? L10n.F("privacy.log_active", snap.MonitorCount)
+            : L10n.T("privacy.log_idle");
+        PushPrivacyScreenState(snap);
+    }
+
+    private void PushPrivacyScreenState(PrivacyScreenSnapshot snap)
+    {
+        if (!_isHostRunning) return;
+        try { _hostBridge.SendPrivacyScreenState(snap); } catch { }
+    }
+
+    private static byte[]? DecodePrivacyImage(string? base64)
+    {
+        if (string.IsNullOrWhiteSpace(base64)) return null;
+        try
+        {
+            byte[] bytes = Convert.FromBase64String(base64);
+            if (bytes.Length == 0 || bytes.Length > MaxPrivacyImageBytes) return null;
+            return bytes;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private void RefreshIdentitySnapshot()
@@ -899,6 +961,13 @@ public sealed class ServiceHostWorker : IDisposable
             if (_isHostRunning)
                 _sleepPreventer.SetEnabled(_cfg.PreventDisplaySleep);
         }
+        if (p.PrivacyScreenAllowed.HasValue)
+        {
+            _cfg.PrivacyScreenAllowed = p.PrivacyScreenAllowed.Value;
+            _privacyScreen.AllowedByHost = _cfg.PrivacyScreenAllowed;
+            if (!_cfg.PrivacyScreenAllowed)
+                _privacyScreen.Disable("host_policy_off");
+        }
         if (!string.IsNullOrWhiteSpace(p.AppLanguage))
         {
             _cfg.AppLanguage = p.AppLanguage.Trim();
@@ -950,6 +1019,7 @@ public sealed class ServiceHostWorker : IDisposable
             HostPort = _cfg.HostPort,
             HostPin = _cfg.HostPin,
             AutoStartHost = _cfg.AutoStartHost,
+            PrivacyScreenAllowed = _cfg.PrivacyScreenAllowed,
             DeviceCode = snap.DeviceCode,
             FormattedCode = snap.FormattedCode,
             HostTicket = snap.HostTicket,
@@ -980,6 +1050,7 @@ public sealed class ServiceHostWorker : IDisposable
         _identityRefreshTimer?.Stop();
         _captureManager.Dispose();
         _inputInjector.Dispose();
+        _privacyScreen.Dispose();
         _sleepPreventer.Dispose();
         _notificationMonitor.Dispose();
         _clipboardSync.Stop();

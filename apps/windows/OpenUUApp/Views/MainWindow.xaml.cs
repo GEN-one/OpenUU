@@ -398,6 +398,7 @@ public partial class MainWindow : Window
             SilentClickCheck.IsChecked = _state.SilentClickMode;
             HoverCursorCheck.IsChecked = _state.HoverCursorSync;
             PreventSleepCheck.IsChecked = _state.PreventDisplaySleep;
+            PrivacyScreenCheck.IsChecked = _state.AllowPrivacyScreen;
 
             if (_state.IsServiceModeActive)
             {
@@ -2244,6 +2245,7 @@ public partial class MainWindow : Window
         _state.SilentClickMode = SilentClickCheck.IsChecked == true;
         _state.HoverCursorSync = HoverCursorCheck.IsChecked == true;
         _state.PreventDisplaySleep = PreventSleepCheck.IsChecked == true;
+        _state.AllowPrivacyScreen = PrivacyScreenCheck.IsChecked == true;
     }
 
     private void RelaunchAdminBtn_Click(object sender, RoutedEventArgs e) => _state.RelaunchAsAdministrator();

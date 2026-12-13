@@ -61,6 +61,7 @@ public partial class ProxyWindow : Window
     private WpfButton? _detachedDockBtn;
     private WpfButton? _detachedQualityBtn;
     private WpfButton? _detachedHostScreenBtn;
+    private WpfButton? _detachedPrivacyBtn;
     private WpfButton? _detachedMuteBtn;
     private WpfButton? _detachedCloseStreamBtn;
     private bool _isDraggingCapsuleMove;
@@ -82,6 +83,12 @@ public partial class ProxyWindow : Window
     private uint _qualityMode;
     private string _remoteHostOs = "";
     private HostScreenPowerSnapshot _hostScreenPower = new();
+    private PrivacyScreenSnapshot _privacyScreen = new();
+    private bool _privacyAllowLocalUnlock = true;
+    private bool _privacyLockOnLocalUnlock;
+    private byte[]? _privacyImageBytes;
+    private string _privacyCustomTitle = "";
+    private string _privacyCustomSubtitle = "";
     private string? _lastBadgeText;
     private long _lastResizeSentMs;
     private long _lastUserResizeMs;
@@ -111,6 +118,9 @@ public partial class ProxyWindow : Window
     public Action? OnToggleAudioMute { get; set; }
     public Action<uint>? OnSelectQualityMode { get; set; }
     public Action<bool>? OnRequestHostScreenOff { get; set; }
+
+    /// <summary>Request the host privacy screen ("防窥屏"). mode: 0=off, 1=on, 2=toggle.</summary>
+    public Action<int, bool, bool, byte[]?, string, string>? OnRequestPrivacyScreen { get; set; }
 
     public ProxyWindow(
         OpenUUBridge bridge,
@@ -1349,6 +1359,7 @@ public partial class ProxyWindow : Window
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             _detachedCloseRemoteBtn = new WpfButton
             {
@@ -1432,6 +1443,20 @@ public partial class ProxyWindow : Window
             Grid.SetColumn(_detachedHostScreenBtn, 4);
             barGrid.Children.Add(_detachedHostScreenBtn);
 
+            _detachedPrivacyBtn = new WpfButton
+            {
+                Content = "🛡",
+                Padding = new Thickness(7, 3, 7, 3),
+                Margin = new Thickness(0, 0, 4, 0),
+                FontSize = 11,
+                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(203, 213, 225)),
+                Visibility = Visibility.Collapsed,
+                Style = (Style)FindResource("DarkCapsuleButtonStyle")
+            };
+            _detachedPrivacyBtn.Click += PrivacyScreenBtn_Click;
+            Grid.SetColumn(_detachedPrivacyBtn, 5);
+            barGrid.Children.Add(_detachedPrivacyBtn);
+
             _detachedMuteBtn = new WpfButton
             {
                 Padding = new Thickness(7, 3, 7, 3),
@@ -1440,7 +1465,7 @@ public partial class ProxyWindow : Window
                 Style = (Style)FindResource("DarkCapsuleButtonStyle")
             };
             _detachedMuteBtn.Click += MuteAudioBtn_Click;
-            Grid.SetColumn(_detachedMuteBtn, 5);
+            Grid.SetColumn(_detachedMuteBtn, 6);
             barGrid.Children.Add(_detachedMuteBtn);
 
             _detachedCloseStreamBtn = new WpfButton
@@ -1451,7 +1476,7 @@ public partial class ProxyWindow : Window
                 Style = (Style)FindResource("DarkCapsuleButtonStyle")
             };
             _detachedCloseStreamBtn.Click += CloseStreamBtn_Click;
-            Grid.SetColumn(_detachedCloseStreamBtn, 6);
+            Grid.SetColumn(_detachedCloseStreamBtn, 7);
             barGrid.Children.Add(_detachedCloseStreamBtn);
 
             var pillBorder = new Border
@@ -1534,6 +1559,8 @@ public partial class ProxyWindow : Window
         }
         if (_detachedHostScreenBtn != null)
             ApplyHostScreenButtonStyle(_detachedHostScreenBtn);
+        if (_detachedPrivacyBtn != null)
+            ApplyPrivacyScreenButtonStyle(_detachedPrivacyBtn);
         if (_detachedMuteBtn != null)
         {
             _detachedMuteBtn.Content = _isAudioMuted ? "🔇" : "🔊";
@@ -1599,6 +1626,7 @@ public partial class ProxyWindow : Window
         _detachedDockBtn = null;
         _detachedQualityBtn = null;
         _detachedHostScreenBtn = null;
+        _detachedPrivacyBtn = null;
         _detachedMuteBtn = null;
         _detachedCloseStreamBtn = null;
     }
@@ -1755,6 +1783,7 @@ public partial class ProxyWindow : Window
         bool showWinKeys = isDesktop && string.Equals(_remoteHostOs, "windows", StringComparison.OrdinalIgnoreCase);
         WinKeysBtn.Visibility = showWinKeys ? Visibility.Visible : Visibility.Collapsed;
         ApplyHostScreenButtonStyle(HostScreenBtn);
+        ApplyPrivacyScreenButtonStyle(PrivacyScreenBtn);
         SyncDetachedBarContent();
     }
 
@@ -1827,6 +1856,227 @@ public partial class ProxyWindow : Window
             return;
         }
         OnRequestHostScreenOff?.Invoke(true);
+    }
+
+    public void SetPrivacyScreenState(PrivacyScreenSnapshot state)
+    {
+        _privacyScreen = state;
+        if (_privacyScreen.Active)
+            _privacyAllowLocalUnlock = _privacyScreen.LocalUnlockEnabled;
+        ApplyPrivacyScreenButtonStyle(PrivacyScreenBtn);
+        SyncDetachedBarContent();
+    }
+
+    private void ApplyPrivacyScreenButtonStyle(WpfButton btn)
+    {
+        bool show = string.Equals(_remoteHostOs, "windows", StringComparison.OrdinalIgnoreCase)
+                    && _privacyScreen.Supported;
+        btn.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show) return;
+
+        if (_privacyScreen.Active)
+        {
+            btn.Content = "🛡";
+            btn.Opacity = 1.0;
+            btn.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(96, 165, 250));
+            btn.ToolTip = _privacyScreen.CaptureTransparent
+                ? L10n.T("proxy.privacy_screen_active_tip")
+                : L10n.T("proxy.privacy_screen_capture_leak_tip");
+        }
+        else if (!_privacyScreen.AllowedByHost)
+        {
+            btn.Content = "🛡";
+            btn.Opacity = 0.45;
+            btn.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(148, 163, 184));
+            btn.ToolTip = L10n.T("proxy.privacy_screen_disabled_host_tip");
+        }
+        else
+        {
+            btn.Content = "🛡";
+            btn.Opacity = 1.0;
+            btn.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(203, 213, 225));
+            btn.ToolTip = L10n.T("proxy.privacy_screen_tip");
+        }
+    }
+
+    private void PrivacyScreenBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not UIElement anchor) return;
+
+        var menu = new WpfContextMenu
+        {
+            PlacementTarget = anchor,
+            Placement = WpfPlacementMode.Bottom,
+            StaysOpen = false
+        };
+
+        if (!_privacyScreen.AllowedByHost)
+        {
+            menu.Items.Add(new WpfMenuItem
+            {
+                Header = L10n.T("proxy.privacy_screen_disabled_host_tip"),
+                IsEnabled = false
+            });
+            menu.Items.Add(new WpfSeparator());
+        }
+
+        var toggleItem = new WpfMenuItem
+        {
+            Header = _privacyScreen.Active
+                ? L10n.T("proxy.privacy_screen_turn_off")
+                : L10n.T("proxy.privacy_screen_turn_on"),
+            IsEnabled = _privacyScreen.AllowedByHost
+        };
+        // Re-enabling must carry the remembered artwork again, otherwise a plain toggle-off/on
+        // cycle silently drops the operator's custom cover.
+        toggleItem.Click += (_, _) =>
+            SendPrivacyScreenRequest(_privacyScreen.Active ? 0 : 1, _privacyScreen.Active ? null : _privacyImageBytes);
+        menu.Items.Add(toggleItem);
+
+        menu.Items.Add(new WpfSeparator());
+
+        var unlockItem = new WpfMenuItem
+        {
+            Header = string.IsNullOrEmpty(_privacyScreen.UnlockHotkey)
+                ? L10n.T("proxy.privacy_screen_local_unlock_plain")
+                : L10n.F("proxy.privacy_screen_local_unlock", _privacyScreen.UnlockHotkey),
+            IsCheckable = true,
+            IsChecked = _privacyAllowLocalUnlock,
+            IsEnabled = _privacyScreen.AllowedByHost
+        };
+        unlockItem.Click += (_, _) =>
+        {
+            _privacyAllowLocalUnlock = !_privacyAllowLocalUnlock;
+            ResendPrivacyScreenIfActive();
+        };
+        menu.Items.Add(unlockItem);
+
+        var lockItem = new WpfMenuItem
+        {
+            Header = L10n.T("proxy.privacy_screen_lock_on_unlock"),
+            IsCheckable = true,
+            IsChecked = _privacyLockOnLocalUnlock,
+            IsEnabled = _privacyScreen.AllowedByHost && _privacyAllowLocalUnlock
+        };
+        lockItem.Click += (_, _) =>
+        {
+            _privacyLockOnLocalUnlock = !_privacyLockOnLocalUnlock;
+            ResendPrivacyScreenIfActive();
+        };
+        menu.Items.Add(lockItem);
+
+        menu.Items.Add(new WpfSeparator());
+
+        var imageItem = new WpfMenuItem
+        {
+            Header = L10n.T("proxy.privacy_screen_pick_image"),
+            IsEnabled = _privacyScreen.AllowedByHost
+        };
+        imageItem.Click += (_, _) => PickPrivacyScreenImage();
+        menu.Items.Add(imageItem);
+
+        if (_privacyScreen.CustomImageApplied)
+        {
+            var clearItem = new WpfMenuItem
+            {
+                Header = L10n.T("proxy.privacy_screen_clear_image"),
+                IsEnabled = _privacyScreen.AllowedByHost
+            };
+            clearItem.Click += (_, _) => SendPrivacyScreenRequest(1, null);
+            menu.Items.Add(clearItem);
+        }
+
+        var textItem = new WpfMenuItem
+        {
+            Header = L10n.T("proxy.privacy_screen_edit_text"),
+            ToolTip = L10n.T("proxy.privacy_screen_edit_text_tip"),
+            IsEnabled = _privacyScreen.AllowedByHost
+        };
+        textItem.Click += (_, _) => EditPrivacyScreenText();
+        menu.Items.Add(textItem);
+
+        string hint = PrivacyStatusHintText();
+        if (!_privacyScreen.CaptureTransparent || hint.Length > 0)
+        {
+            if (!_privacyScreen.CaptureTransparent)
+                hint = L10n.T("proxy.privacy_screen_capture_leak_tip");
+            menu.Items.Add(new WpfSeparator());
+            menu.Items.Add(new WpfMenuItem { Header = hint, IsEnabled = false });
+        }
+
+        OpenPillContextMenu(menu);
+    }
+
+    private void ResendPrivacyScreenIfActive()
+    {
+        if (!_privacyScreen.Active) return;
+        SendPrivacyScreenRequest(1, _privacyImageBytes);
+    }
+
+    private void SendPrivacyScreenRequest(int mode, byte[]? image)
+    {
+        if (image != null) _privacyImageBytes = image;
+        else if (mode == 1) _privacyImageBytes = null;
+        OnRequestPrivacyScreen?.Invoke(mode, _privacyAllowLocalUnlock, _privacyLockOnLocalUnlock, image,
+            _privacyCustomTitle, _privacyCustomSubtitle);
+    }
+
+    private void EditPrivacyScreenText()
+    {
+        var dlg = new OpenUU.Views.PrivacyScreenTextDialog(_privacyCustomTitle, _privacyCustomSubtitle);
+        if (dlg.ShowDialog() != true) return;
+
+        _privacyCustomTitle = dlg.ResultTitle;
+        _privacyCustomSubtitle = dlg.ResultSubtitle;
+        // The overlay text only refreshes when the privacy screen is (re)applied, so push it now.
+        // While the mask is off the new wording is simply remembered for the next activation.
+        if (_privacyScreen.Active)
+            SendPrivacyScreenRequest(1, _privacyImageBytes);
+    }
+
+    private void PickPrivacyScreenImage()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = L10n.T("proxy.privacy_screen_pick_image"),
+            Filter = "PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|Bitmap (*.bmp)|*.bmp|All files (*.*)|*.*",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            var bytes = File.ReadAllBytes(dlg.FileName);
+            if (bytes.Length > 8 * 1024 * 1024)
+            {
+                System.Windows.MessageBox.Show(
+                    this,
+                    L10n.T("proxy.privacy_screen_image_too_large"),
+                    L10n.T("proxy.privacy_screen_pick_image"));
+                return;
+            }
+            SendPrivacyScreenRequest(1, bytes);
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(this, ex.Message, L10n.T("proxy.privacy_screen_pick_image"));
+        }
+    }
+
+    private string PrivacyStatusHintText()
+    {
+        switch ((_privacyScreen.StatusHint ?? "").Trim())
+        {
+            case "disabled_on_host": return L10n.T("proxy.privacy_screen_disabled_host_tip");
+            case "host_policy_off": return L10n.T("proxy.privacy_screen_disabled_host_tip");
+            case "unsupported": return L10n.T("proxy.privacy_screen_unsupported_tip");
+            case "no_monitor": return L10n.T("proxy.privacy_screen_no_monitor_tip");
+            case "image_rejected": return L10n.T("proxy.privacy_screen_image_rejected_tip");
+            case "capture_leak": return L10n.T("proxy.privacy_screen_capture_leak_tip");
+            case "local_unlock": return L10n.T("proxy.privacy_screen_unlocked_local_tip");
+            case "client_disconnected": return L10n.T("proxy.privacy_screen_auto_released_tip");
+            default: return "";
+        }
     }
 
     private void WinKeysBtn_Click(object sender, RoutedEventArgs e)

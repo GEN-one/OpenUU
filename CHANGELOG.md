@@ -4,6 +4,44 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.12.0] - 2026-12-13
+
+### English
+
+#### 🛡️ Privacy Screen / Anti-Peeping Mode (UU Remote "隐私屏" parity, Windows Host)
+- **Host-Side Overlay Mask (`PrivacyScreenManager.cs`)**: While the privacy screen is active, a borderless topmost overlay window covers **every physical monitor** of the Windows host and paints a lock skin (brand glyph, headline, message and the local-unlock hint). Each overlay is flagged `WDA_EXCLUDEFROMCAPTURE` (Windows 10 2004 / build 19041+), so the host's own capture pipeline (DXGI Desktop Duplication / `PrintWindow`) keeps streaming the **real** desktop to the remote viewer while a person standing in front of the machine only sees the mask. `CaptureTransparent` in the state message reports whether the exclusion was actually applied, so the controller can warn that the stream may still leak.
+- **Local Input Shield**: Low-level keyboard and mouse hooks swallow hardware input while the mask is up, but pass **injected** input straight through (`LLKHF_INJECTED` / `LLMHF_INJECTED`), so remote control keeps working while the local user is locked out. The optional local unlock hotkey (`Ctrl+Alt+Shift+P`) reveals the desktop again, and can optionally lock the Windows session right afterwards (`lock_on_local_unlock`).
+- **Custom Cover Art & Copy**: The controller can attach a custom cover image (PNG/JPEG, ≤ 8 MiB) plus a custom headline and message; the host verifies the payload, applies it to every monitor, and reports back the SHA-256 image hash plus whether the artwork is actually in use. The cover image and the copy are editable from the controller UI (`PrivacyScreenTextDialog.cs`).
+- **Host Consent & Auto-Release**: The host user keeps the final say — a new **Privacy Screen** switch in **Settings** decides whether the controller may mask this machine at all (`AllowedByHost`). The mask is released automatically when the control link drops, when Host Mode stops, when the host revokes consent, or when the local user unlocks it, so a machine is never left physically masked unattended.
+- **Multi-Monitor, Layout-Change Safe**: Overlays are re-asserted on a timer and rebuilt when the display layout changes, keeping the mask above any window the local user raises and covering newly attached monitors.
+- **Wire Protocol (`proto/openuu.proto`, `crates/openuu-core/src/ffi.rs`)**: New `PrivacyScreenRequest` (mode `OFF` / `ON` / `TOGGLE`, local-unlock and lock-on-unlock flags, custom title/subtitle, PNG payload) and `PrivacyScreenState` (supported, active, host-allowed, capture-transparent, monitor count, status hint, unlock hotkey, image hash) messages travel over the existing control envelope as `privacy_screen_req` / `privacy_screen_state`, with new FFI entry points `openuu_send_privacy_screen_req` / `openuu_send_privacy_screen_state`.
+
+#### 🎛️ Controller-Side Controls (`ProxyWindow.xaml`, `ProxyWindow.xaml.cs`)
+- A new **🛡 Privacy Screen** button on the remote-session toolbar (and in the detached floating bar) opens a context menu to turn the host's privacy screen on/off, toggle the local-unlock allowance, toggle "lock the Windows session after unmask", pick or clear a custom cover image, and edit the mask headline and message.
+- The button reflects the live host state: hidden when the host OS cannot mask, disabled when the host revoked consent, and colour-coded while the mask is active. Tooltips explain every refusal reason (`disabled_on_host`, `unsupported`, `no_monitor`, `capture_leak`, `image_rejected`, `client_disconnected`).
+
+#### 🧪 Test Coverage
+- **Rust (`openuu-core`)**: new FFI round-trip test covering `PrivacyScreenRequest` → JSON (`overlay_image_b64` base64 encoding of the PNG payload) and `PrivacyScreenState` field mapping; the whole `openuu-core` suite passes (**38 tests**).
+- **C# smoke suites**: dedicated `PrivacySmoke`, `ImageSmoke` and `DialogSmoke` harnesses cover the overlay lifecycle (activate / refresh / deactivate / client-disconnect auto-release), the capture-transparency flag, custom artwork apply & clear, the image hash, custom title/subtitle, local-unlock policy, and the mask-text editor dialog.
+
+### 简体中文
+
+#### 🛡️ 隐私屏 / 防窥模式（对标网易 UU 远程「隐私屏」，Windows 被控端）
+- **被控端遮罩窗口（`PrivacyScreenManager.cs`）**：隐私屏开启后，一个无边框置顶遮罩窗口会覆盖 **被控电脑的全部物理显示器**，绘制带品牌图标、标题、说明文字与本地解锁提示的锁定皮肤。每个遮罩窗口都标记了 `WDA_EXCLUDEFROMCAPTURE`（需 Windows 10 2004 / build 19041 以上），因此被控端自身的采集管线（DXGI Desktop Duplication / `PrintWindow`）推给远端的是 **真实桌面**，而站在机器旁边的人只能看到遮罩。状态消息里的 `CaptureTransparent` 会如实回报排除是否生效，控制端据此提示“远端截屏可能仍能读取屏幕内容”。
+- **本机输入屏蔽**：低级键盘 / 鼠标钩子在遮罩期间吞掉硬件输入，但 **注入的** 远端输入会原样放行（`LLKHF_INJECTED` / `LLMHF_INJECTED`），因此远程操作完全不受影响、本机用户则被挡在门外。可选的本地解锁热键（`Ctrl+Alt+Shift+P`）能临时恢复本机画面，并可在解锁后立即锁定 Windows 会话（`lock_on_local_unlock`）。
+- **自定义封面与文案**：控制端可携带自定义封面图片（PNG/JPEG，≤ 8 MiB）以及自定义标题与说明文字；被控端校验载荷后应用到所有显示器，并回报图片的 SHA-256 哈希以及自定义图片是否真的生效。封面图片与文案都可在控制端界面里编辑（`PrivacyScreenTextDialog.cs`）。
+- **被控端授权与自动解除**：最终决定权在被控端用户 —— **设置** 中新增「隐私屏」开关，决定控制端是否有权遮罩本机（`AllowedByHost`）。当控制链路断开、主机模式停止、被控端撤销授权或本机用户解锁时，遮罩都会自动解除，绝不会在无人值守时把机器一直遮住。
+- **多显示器与布局变化安全**：遮罩由定时器持续置顶，并在显示布局变化时重建，既能压住本机用户弹起的任何窗口，也能覆盖新接上的显示器。
+- **协议层（`proto/openuu.proto`、`crates/openuu-core/src/ffi.rs`）**：新增 `PrivacyScreenRequest`（模式 `OFF` / `ON` / `TOGGLE`、本地解锁与解锁后锁定开关、自定义标题 / 说明、PNG 载荷）与 `PrivacyScreenState`（是否支持、是否生效、被控端是否授权、采集是否透明、显示器数量、状态提示、解锁热键、图片哈希）两条消息，复用既有控制信封以 `privacy_screen_req` / `privacy_screen_state` 传输，并新增 FFI 入口 `openuu_send_privacy_screen_req` / `openuu_send_privacy_screen_state`。
+
+#### 🎛️ 控制端交互（`ProxyWindow.xaml`、`ProxyWindow.xaml.cs`）
+- 远程会话工具栏（以及分离式悬浮条）新增 **🛡 隐私屏** 按钮，右键菜单可开启 / 关闭被控端隐私屏、切换是否允许本机临时解锁、切换“解除后锁定 Windows 会话”、更换或恢复默认封面图片，并编辑遮罩上的标题与说明文字。
+- 按钮会实时反映被控端状态：被控端系统不支持时隐藏，被控端撤销授权时禁用，遮罩生效时高亮显示；每一个拒绝原因（`disabled_on_host`、`unsupported`、`no_monitor`、`capture_leak`、`image_rejected`、`client_disconnected`）都有对应提示。
+
+#### 🧪 测试覆盖
+- **Rust（`openuu-core`）**：新增 FFI 往返测试，覆盖 `PrivacyScreenRequest` → JSON（PNG 载荷以 `overlay_image_b64` Base64 编码）与 `PrivacyScreenState` 字段映射；`openuu-core` 全量测试通过（**38 项**）。
+- **C# 冒烟测试**：新增 `PrivacySmoke`、`ImageSmoke`、`DialogSmoke` 三套用例，覆盖遮罩生命周期（开启 / 刷新 / 关闭 / 客户端断开自动解除）、采集透明标记、自定义图片应用与清除、图片哈希、自定义标题与说明、本机解锁策略，以及遮罩文案编辑对话框。
+
 ## [v0.11.0] - 2026-12-11
 
 ### English

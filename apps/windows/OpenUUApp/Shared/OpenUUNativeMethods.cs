@@ -377,6 +377,33 @@ internal static unsafe class OpenUUNativeMethods
     );
 
     [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_send_privacy_screen_req(
+        IntPtr rt,
+        int mode,
+        [MarshalAs(UnmanagedType.I1)] bool allowLocalUnlock,
+        [MarshalAs(UnmanagedType.I1)] bool lockOnLocalUnlock,
+        byte* customTitleUtf8,
+        byte* customSubtitleUtf8,
+        byte* overlayImagePng,
+        nuint overlayImageLen
+    );
+
+    [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_send_privacy_screen_state(
+        IntPtr rt,
+        [MarshalAs(UnmanagedType.I1)] bool supported,
+        [MarshalAs(UnmanagedType.I1)] bool active,
+        [MarshalAs(UnmanagedType.I1)] bool allowedByHost,
+        [MarshalAs(UnmanagedType.I1)] bool captureTransparent,
+        uint monitorCount,
+        byte* statusHintUtf8,
+        [MarshalAs(UnmanagedType.I1)] bool localUnlockEnabled,
+        byte* unlockHotkeyUtf8,
+        [MarshalAs(UnmanagedType.I1)] bool customImageApplied,
+        byte* imageHashUtf8
+    );
+
+    [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void openuu_free_string(IntPtr ptr);
 
     // ========================================================================

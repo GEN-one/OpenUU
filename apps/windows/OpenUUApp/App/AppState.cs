@@ -21,6 +21,7 @@ public sealed class UserPrefsModel
     public bool SilentClick { get; set; } = true;
     public bool HoverCursor { get; set; } = true;
     public bool PreventSleep { get; set; } = true;
+    public bool AllowPrivacyScreen { get; set; } = true;
     public bool ClipboardSync { get; set; } = true;
     public bool NotificationSync { get; set; } = true;
     public bool RemoteAudioSync { get; set; } = true;
@@ -388,6 +389,22 @@ public sealed class AppState : ObservableBase, IDisposable
         }
     }
 
+    private bool _allowPrivacyScreen = true;
+    /// <summary>Host-side consent: allow the controller to mask this machine's physical screen ("防窥屏").</summary>
+    public bool AllowPrivacyScreen
+    {
+        get => _allowPrivacyScreen;
+        set
+        {
+            if (SetField(ref _allowPrivacyScreen, value))
+            {
+                _prefs.AllowPrivacyScreen = value;
+                SavePrefs();
+                PushServicePatchIfActive(new ServiceHostConfigPatch { PrivacyScreenAllowed = value });
+            }
+        }
+    }
+
     private bool _mapCtrlToMacCommand = true;
     public bool MapCtrlToMacCommand
     {
@@ -740,6 +757,7 @@ public sealed class AppState : ObservableBase, IDisposable
         _silentClickMode = _prefs.SilentClick;
         _hoverCursorSync = _prefs.HoverCursor;
         _preventDisplaySleep = _prefs.PreventSleep;
+        _allowPrivacyScreen = _prefs.AllowPrivacyScreen;
         _clipboardSyncEnabled = _prefs.ClipboardSync;
         _notificationSyncEnabled = _prefs.NotificationSync;
         _remoteAudioEnabled = _prefs.RemoteAudioSync;
@@ -1677,6 +1695,7 @@ public sealed class AppState : ObservableBase, IDisposable
         SilentClickMode = _silentClickMode,
         HoverCursorSync = _hoverCursorSync,
         PreventDisplaySleep = _preventDisplaySleep,
+        PrivacyScreenAllowed = _allowPrivacyScreen,
         AppLanguage = L10n.Selection.ToCode(),
         WanConfig = CurrentWanConfigModel()
     };
@@ -1811,6 +1830,7 @@ public sealed class AppState : ObservableBase, IDisposable
             ActiveStreamCount = st.ActiveStreamCount;
             HostPort = st.HostPort > 0 ? st.HostPort : (ushort)39481;
             AutoStartHostOnLaunch = st.AutoStartHost;
+            AllowPrivacyScreen = st.PrivacyScreenAllowed;
 
             bool recentLocalPinEdit = Environment.TickCount64 - _lastLocalPinEditTickMs < 1500;
             if (!recentLocalPinEdit && !string.IsNullOrEmpty(st.HostPin) && st.HostPin != _hostPin)
@@ -1927,6 +1947,7 @@ public sealed class AppState : ObservableBase, IDisposable
             seededCfg.SilentClickMode = _silentClickMode;
             seededCfg.HoverCursorSync = _hoverCursorSync;
             seededCfg.PreventDisplaySleep = _preventDisplaySleep;
+            seededCfg.PrivacyScreenAllowed = _allowPrivacyScreen;
             seededCfg.AppLanguage = L10n.Selection.ToCode();
             seededCfg.WanConfig = CurrentWanConfigModel();
             ServiceHostConfigStore.Save(OpenUUServiceConstants.ServiceHostConfigPath, seededCfg);

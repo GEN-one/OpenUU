@@ -771,6 +771,26 @@ enum ControlEventJson {
         screen_off_active: bool,
         status_hint: String,
     },
+    PrivacyScreenReq {
+        mode: i32,
+        allow_local_unlock: bool,
+        lock_on_local_unlock: bool,
+        custom_title: String,
+        custom_subtitle: String,
+        overlay_image_b64: String,
+    },
+    PrivacyScreenState {
+        supported: bool,
+        active: bool,
+        allowed_by_host: bool,
+        capture_transparent: bool,
+        monitor_count: u32,
+        status_hint: String,
+        local_unlock_enabled: bool,
+        unlock_hotkey: String,
+        custom_image_applied: bool,
+        image_hash: String,
+    },
     Other {
         debug: String,
     },
@@ -979,6 +999,34 @@ fn envelope_to_json(env: &pb::ControlEnvelope) -> String {
                 physical_lan: st.physical_lan,
                 screen_off_active: st.screen_off_active,
                 status_hint: st.status_hint.clone(),
+            }
+        }
+        Some(pb::control_envelope::Payload::PrivacyScreenReq(pr)) => {
+            ControlEventJson::PrivacyScreenReq {
+                mode: pr.mode,
+                allow_local_unlock: pr.allow_local_unlock,
+                lock_on_local_unlock: pr.lock_on_local_unlock,
+                custom_title: pr.custom_title.clone(),
+                custom_subtitle: pr.custom_subtitle.clone(),
+                overlay_image_b64: if pr.overlay_image_png.is_empty() {
+                    String::new()
+                } else {
+                    BASE64_STD.encode(&pr.overlay_image_png)
+                },
+            }
+        }
+        Some(pb::control_envelope::Payload::PrivacyScreenState(ps)) => {
+            ControlEventJson::PrivacyScreenState {
+                supported: ps.supported,
+                active: ps.active,
+                allowed_by_host: ps.allowed_by_host,
+                capture_transparent: ps.capture_transparent,
+                monitor_count: ps.monitor_count,
+                status_hint: ps.status_hint.clone(),
+                local_unlock_enabled: ps.local_unlock_enabled,
+                unlock_hotkey: ps.unlock_hotkey.clone(),
+                custom_image_applied: ps.custom_image_applied,
+                image_hash: ps.image_hash.clone(),
             }
         }
         other => ControlEventJson::Other {
@@ -4753,6 +4801,102 @@ pub unsafe extern "C" fn openuu_send_host_screen_power_state(
     )
 }
 
+/// Activates / deactivates the privacy screen (anti-peeping overlay) on the Host.
+///
+/// `mode`: 0 = OFF, 1 = ON, 2 = TOGGLE.
+/// `overlay_image_png` accepts a raw PNG/JPEG byte buffer (max 8 MiB); pass null to keep the built-in skin.
+#[no_mangle]
+pub unsafe extern "C" fn openuu_send_privacy_screen_req(
+    rt: *mut OpenUURuntime,
+    mode: i32,
+    allow_local_unlock: bool,
+    lock_on_local_unlock: bool,
+    custom_title: *const c_char,
+    custom_subtitle: *const c_char,
+    overlay_image_png: *const u8,
+    overlay_image_len: usize,
+) -> i32 {
+    if rt.is_null() {
+        return -1;
+    }
+    fn read_cstr(p: *const c_char) -> String {
+        if p.is_null() {
+            return String::new();
+        }
+        unsafe {
+            CStr::from_ptr(p)
+                .to_str()
+                .unwrap_or_default()
+                .to_string()
+        }
+    }
+    const MAX_OVERLAY_IMAGE_LEN: usize = 8 * 1024 * 1024;
+    let image = if overlay_image_png.is_null() || overlay_image_len == 0 {
+        Vec::new()
+    } else if overlay_image_len > MAX_OVERLAY_IMAGE_LEN {
+        return -2;
+    } else {
+        std::slice::from_raw_parts(overlay_image_png, overlay_image_len).to_vec()
+    };
+    send_control_async(
+        &*rt,
+        pb::control_envelope::Payload::PrivacyScreenReq(pb::PrivacyScreenRequest {
+            mode,
+            allow_local_unlock,
+            lock_on_local_unlock,
+            custom_title: read_cstr(custom_title),
+            custom_subtitle: read_cstr(custom_subtitle),
+            overlay_image_png: image,
+        }),
+    )
+}
+
+/// Host -> Client report of the current privacy screen state.
+#[no_mangle]
+pub unsafe extern "C" fn openuu_send_privacy_screen_state(
+    rt: *mut OpenUURuntime,
+    supported: bool,
+    active: bool,
+    allowed_by_host: bool,
+    capture_transparent: bool,
+    monitor_count: u32,
+    status_hint: *const c_char,
+    local_unlock_enabled: bool,
+    unlock_hotkey: *const c_char,
+    custom_image_applied: bool,
+    image_hash: *const c_char,
+) -> i32 {
+    if rt.is_null() {
+        return -1;
+    }
+    fn read_cstr(p: *const c_char) -> String {
+        if p.is_null() {
+            return String::new();
+        }
+        unsafe {
+            CStr::from_ptr(p)
+                .to_str()
+                .unwrap_or_default()
+                .to_string()
+        }
+    }
+    send_control_async(
+        &*rt,
+        pb::control_envelope::Payload::PrivacyScreenState(pb::PrivacyScreenState {
+            supported,
+            active,
+            allowed_by_host,
+            capture_transparent,
+            monitor_count,
+            status_hint: read_cstr(status_hint),
+            local_unlock_enabled,
+            unlock_hotkey: read_cstr(unlock_hotkey),
+            custom_image_applied,
+            image_hash: read_cstr(image_hash),
+        }),
+    )
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn openuu_send_resize_window(
     rt: *mut OpenUURuntime,
@@ -7122,6 +7266,219 @@ mod tests {
                 }
             }
             assert!(got_rich_apps && got_power_state, "client must receive rich app list and screen power state");
+
+            openuu_disconnect(client_rt);
+            openuu_stop_host(host_rt);
+            openuu_runtime_destroy(client_rt);
+            openuu_runtime_destroy(host_rt);
+            let _ = std::fs::remove_dir_all(&tmp_h);
+            let _ = std::fs::remove_dir_all(&tmp_c);
+        }
+    }
+
+    /// Privacy screen (防窥屏) request/state must survive the client -> host -> client roundtrip.
+    /// The client drives the shield with `openuu_send_privacy_screen_req` (mode 1 = enable,
+    /// 0 = disable, 2 = toggle) and the host answers with `openuu_send_privacy_screen_state`
+    /// so the remote UI can show the real on/off state plus the custom cover artwork.
+    #[test]
+    fn ffi_privacy_screen_request_state_roundtrip() {
+        let _guard = FFI_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let suffix = uuid::Uuid::new_v4().to_string();
+        let tmp_h = std::env::temp_dir().join(format!("openuu-privacy-host-{suffix}"));
+        let tmp_c = std::env::temp_dir().join(format!("openuu-privacy-client-{suffix}"));
+        let _ = std::fs::remove_dir_all(&tmp_h);
+        let _ = std::fs::remove_dir_all(&tmp_c);
+
+        unsafe {
+            let h_dir = CString::new(tmp_h.to_string_lossy().as_ref()).unwrap();
+            let c_dir = CString::new(tmp_c.to_string_lossy().as_ref()).unwrap();
+            let h_name = CString::new("Privacy-Host").unwrap();
+            let c_name = CString::new("Privacy-Client").unwrap();
+
+            let host_rt = openuu_runtime_create_with_dir(h_name.as_ptr(), h_dir.as_ptr());
+            let client_rt = openuu_runtime_create_with_dir(c_name.as_ptr(), c_dir.as_ptr());
+            let (h_ctrl_tx, h_ctrl_rx) = std_mpsc::channel::<String>();
+            let (c_ctrl_tx, c_ctrl_rx) = std_mpsc::channel::<String>();
+            let mut pin_buf = [0 as c_char; 16];
+            let port = openuu_start_host(
+                host_rt,
+                0,
+                pin_buf.as_mut_ptr(),
+                pin_buf.len(),
+                Some(test_ctrl_cb),
+                None,
+                None,
+                (&h_ctrl_tx as *const _) as *mut c_void,
+            );
+            assert!(port > 0);
+
+            let host_ip = CString::new("127.0.0.1").unwrap();
+            let pin_c = CString::new(CStr::from_ptr(pin_buf.as_ptr()).to_str().unwrap()).unwrap();
+            assert_eq!(
+                openuu_connect_client(
+                    client_rt,
+                    host_ip.as_ptr(),
+                    port,
+                    pin_c.as_ptr(),
+                    Some(test_ctrl_cb),
+                    None,
+                    None,
+                    (&c_ctrl_tx as *const _) as *mut c_void,
+                ),
+                0
+            );
+
+            // The control session is only usable once the link is up; wait for the first
+            // link_quality frame, otherwise send_control_async returns -3 (no session).
+            let mut linked = false;
+            for _ in 0..60 {
+                if let Ok(raw) = c_ctrl_rx.recv_timeout(Duration::from_millis(150)) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        if v["type"] == "link_quality" {
+                            linked = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            assert!(linked, "client must reach the host before the privacy screen can be driven");
+
+            // Client asks for the privacy screen with a custom cover image.
+            let title = CString::new("会议室占用").unwrap();
+            let subtitle = CString::new("请稍后再试").unwrap();
+            let png: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+            assert_eq!(
+                openuu_send_privacy_screen_req(
+                    client_rt,
+                    1,
+                    true,
+                    false,
+                    title.as_ptr(),
+                    subtitle.as_ptr(),
+                    png.as_ptr(),
+                    png.len(),
+                ),
+                0
+            );
+
+            let mut seen_req = false;
+            let mut seen_req_without_image = false;
+            for _ in 0..25 {
+                if let Ok(raw) = h_ctrl_rx.recv_timeout(Duration::from_millis(250)) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        match v["type"].as_str().unwrap_or("") {
+                            "privacy_screen_req" => {
+                                assert_eq!(v["mode"], 1);
+                                assert_eq!(v["allow_local_unlock"], true);
+                                assert_eq!(v["lock_on_local_unlock"], false);
+                                assert_eq!(v["custom_title"], "会议室占用");
+                                assert_eq!(v["custom_subtitle"], "请稍后再试");
+                                let b64 = v["overlay_image_b64"].as_str().unwrap_or("");
+                                assert!(!b64.is_empty(), "cover artwork must reach the host");
+                                assert_eq!(
+                                    BASE64_STD.decode(b64).unwrap_or_default(),
+                                    png.to_vec()
+                                );
+                                seen_req = true;
+                            }
+                            "link_quality" => {}
+                            _ => {}
+                        }
+                    }
+                }
+                if seen_req {
+                    break;
+                }
+            }
+            assert!(seen_req, "host must receive privacy_screen_req");
+
+            // A disable request must not carry artwork.
+            assert_eq!(
+                openuu_send_privacy_screen_req(
+                    client_rt,
+                    0,
+                    true,
+                    false,
+                    title.as_ptr(),
+                    subtitle.as_ptr(),
+                    std::ptr::null(),
+                    0,
+                ),
+                0
+            );
+            for _ in 0..25 {
+                if let Ok(raw) = h_ctrl_rx.recv_timeout(Duration::from_millis(250)) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        if v["type"] == "privacy_screen_req" && v["mode"] == 0 {
+                            assert_eq!(v["overlay_image_b64"], "");
+                            seen_req_without_image = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            assert!(seen_req_without_image, "host must receive the disable request");
+
+            // Host reports the live state back to the remote UI.
+            let hint_ok = CString::new("ok").unwrap();
+            let hotkey = CString::new("Ctrl+Alt+P").unwrap();
+            let img_hash = CString::new("6d3f3fed5ef0985c").unwrap();
+            assert_eq!(
+                openuu_send_privacy_screen_state(
+                    host_rt,
+                    true,
+                    true,
+                    true,
+                    true,
+                    2,
+                    hint_ok.as_ptr(),
+                    true,
+                    hotkey.as_ptr(),
+                    true,
+                    img_hash.as_ptr(),
+                ),
+                0
+            );
+
+            let mut got_state = false;
+            for _ in 0..25 {
+                if let Ok(raw) = c_ctrl_rx.recv_timeout(Duration::from_millis(250)) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        if v["type"] == "privacy_screen_state" {
+                            assert_eq!(v["supported"], true);
+                            assert_eq!(v["active"], true);
+                            assert_eq!(v["allowed_by_host"], true);
+                            assert_eq!(v["capture_transparent"], true);
+                            assert_eq!(v["monitor_count"], 2);
+                            assert_eq!(v["status_hint"], "ok");
+                            assert_eq!(v["local_unlock_enabled"], true);
+                            assert_eq!(v["unlock_hotkey"], "Ctrl+Alt+P");
+                            assert_eq!(v["custom_image_applied"], true);
+                            assert_eq!(v["image_hash"], "6d3f3fed5ef0985c");
+                            got_state = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            assert!(got_state, "client must receive privacy_screen_state");
+
+            // Oversized artwork is rejected before it hits the wire.
+            let huge = vec![0u8; 9 * 1024 * 1024];
+            assert_eq!(
+                openuu_send_privacy_screen_req(
+                    client_rt,
+                    1,
+                    true,
+                    false,
+                    title.as_ptr(),
+                    subtitle.as_ptr(),
+                    huge.as_ptr(),
+                    huge.len(),
+                ),
+                -2,
+                "artwork above 8 MiB must be refused"
+            );
 
             openuu_disconnect(client_rt);
             openuu_stop_host(host_rt);

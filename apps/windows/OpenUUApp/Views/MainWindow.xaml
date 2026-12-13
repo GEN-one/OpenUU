@@ -49,7 +49,7 @@
                                    FontWeight="Bold"
                                    Foreground="{StaticResource TextPrimary}" />
                         <TextBlock x:Name="SidebarVersionText"
-                                   Text="v0.11.0"
+                                   Text="v0.12.0"
                                    FontSize="10"
                                    FontFamily="Consolas"
                                    Foreground="{StaticResource TextSecondary}"
@@ -1454,6 +1454,14 @@
                                     <CheckBox x:Name="PreventSleepCheck"
                                               Style="{StaticResource ModernToggleSwitchStyle}"
                                               Content="{DynamicResource L_sec_prevent_sleep}"
+                                              Margin="0,0,26,6"
+                                              FontSize="12.5"
+                                              Checked="QualityCheck_Changed"
+                                              Unchecked="QualityCheck_Changed" />
+                                    <CheckBox x:Name="PrivacyScreenCheck"
+                                              Style="{StaticResource ModernToggleSwitchStyle}"
+                                              Content="{DynamicResource L_sec_privacy_screen}"
+                                              ToolTip="{DynamicResource L_sec_privacy_screen_tip}"
                                               Margin="0,0,0,6"
                                               FontSize="12.5"
                                               Checked="QualityCheck_Changed"

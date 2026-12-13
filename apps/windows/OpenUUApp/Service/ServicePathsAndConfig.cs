@@ -172,6 +172,10 @@ public sealed class ServiceHostConfigModel
     public bool SilentClickMode { get; set; } = true;
     public bool HoverCursorSync { get; set; } = true;
     public bool PreventDisplaySleep { get; set; } = true;
+
+    /// <summary>Host consent for the client-driven privacy screen ("防窥屏").</summary>
+    public bool PrivacyScreenAllowed { get; set; } = true;
+
     public string AppLanguage { get; set; } = "system";
     public WanConfigModel? WanConfig { get; set; }
 }
@@ -240,6 +244,7 @@ public sealed class ServiceHostConfigPatch
     [JsonPropertyName("silent_click")] public bool? SilentClickMode { get; set; }
     [JsonPropertyName("hover_cursor")] public bool? HoverCursorSync { get; set; }
     [JsonPropertyName("prevent_sleep")] public bool? PreventDisplaySleep { get; set; }
+    [JsonPropertyName("privacy_screen")] public bool? PrivacyScreenAllowed { get; set; }
     [JsonPropertyName("app_language")] public string? AppLanguage { get; set; }
     [JsonPropertyName("wan_config")] public WanConfigModel? WanConfig { get; set; }
 }
@@ -262,6 +267,7 @@ public sealed class ServiceHostStatusDto
     [JsonPropertyName("host_port")] public ushort HostPort { get; set; } = 39481;
     [JsonPropertyName("host_pin")] public string HostPin { get; set; } = "";
     [JsonPropertyName("auto_start_host")] public bool AutoStartHost { get; set; } = true;
+    [JsonPropertyName("privacy_screen_allowed")] public bool PrivacyScreenAllowed { get; set; } = true;
     [JsonPropertyName("device_code")] public string DeviceCode { get; set; } = "";
     [JsonPropertyName("formatted_code")] public string FormattedCode { get; set; } = "--- --- ---";
     [JsonPropertyName("host_ticket")] public string HostTicket { get; set; } = "";
